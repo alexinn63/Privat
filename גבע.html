@@ -664,50 +664,81 @@ const requestedClientName = (() => {
   }
 })();
 
+
 function normalizePersonNameForMatch(value){
   return String(value || "")
+    .normalize("NFKC")
     .replace(/\u00a0/g, " ")
     .replace(/[\u200e\u200f]/g, "")
+    .replace(/[״"'׳`´.,;:(){}\[\]\/\\_-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
 }
 
-function reverseNameParts(value){
-  const parts = normalizePersonNameForMatch(value).split(" ").filter(Boolean);
-  return parts.length > 1 ? [...parts].reverse().join(" ") : parts.join(" ");
+function nameTokens(value){
+  return normalizePersonNameForMatch(value)
+    .split(" ")
+    .filter(Boolean);
+}
+
+function sameNameIgnoringOrder(a,b){
+  const aa=nameTokens(a).sort();
+  const bb=nameTokens(b).sort();
+  return aa.length===bb.length && aa.every((v,i)=>v===bb[i]);
+}
+
+function nameMatchScore(candidate,wanted){
+  const c=normalizePersonNameForMatch(candidate);
+  const w=normalizePersonNameForMatch(wanted);
+  if(!c || !w) return 0;
+  if(c===w) return 100;
+  if(sameNameIgnoringOrder(c,w)) return 95;
+
+  const ct=nameTokens(c);
+  const wt=nameTokens(w);
+  const common=wt.filter(t=>ct.includes(t)).length;
+
+  if(common===wt.length && common>0) return 85;
+  if(common===ct.length && common>0) return 80;
+  if(common>=2) return 70 + common;
+  if(c.includes(w) || w.includes(c)) return 60;
+  return 0;
 }
 
 function selectRequestedClientByName(){
   const wanted = normalizePersonNameForMatch(requestedClientName);
   if(!wanted || !employees.length) return false;
 
-  let match = employees.find(e =>
-    normalizePersonNameForMatch(e.name) === wanted
-  );
+  let best=null;
+  let bestScore=0;
 
-  if(!match){
-    const wantedReversed = reverseNameParts(wanted);
-    match = employees.find(e => {
-      const candidate = normalizePersonNameForMatch(e.name);
-      return candidate === wantedReversed || reverseNameParts(candidate) === wanted;
-    });
+  employees.forEach(e=>{
+    const score=nameMatchScore(e.name,wanted);
+    if(score>bestScore){
+      best=e;
+      bestScore=score;
+    }
+  });
+
+  if(!best || bestScore<60){
+    const nameSearch=document.getElementById("nameSearch");
+    if(nameSearch){
+      nameSearch.value=requestedClientName;
+      renderPeople();
+    }
+    return false;
   }
 
-  if(!match){
-    match = employees.find(e => {
-      const candidate = normalizePersonNameForMatch(e.name);
-      return candidate.includes(wanted) || wanted.includes(candidate);
-    });
-  }
-
-  if(!match) return false;
-
-  selectedEmployee = match;
-  selectedMonthIndex = Math.max(
+  selectedEmployee=best;
+  selectedMonthIndex=Math.max(
     0,
-    match.days.map(v => v !== null).lastIndexOf(true)
+    best.days.map(v=>v!==null).lastIndexOf(true)
   );
+
+  const nameSearch=document.getElementById("nameSearch");
+  if(nameSearch) nameSearch.value="";
+
   return true;
 }
 
