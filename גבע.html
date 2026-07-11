@@ -622,6 +622,7 @@ canvas{direction:ltr;}
 
   <aside class="people panel">
     <h2 class="search-title">בחירת מקבל שירות</h2>
+    <div id="requestedNameStatus" style="font-size:12px;color:#2563a8;margin:-4px 0 10px;line-height:1.4;"></div>
 
     <div class="search-box">
       <input id="nameSearch" type="text" placeholder="חיפוש לפי שם או שם משפחה..." />
@@ -664,6 +665,19 @@ const requestedClientName = (() => {
   }
 })();
 
+
+
+function showTransferredNameImmediately(){
+  const search=document.getElementById("nameSearch");
+  const status=document.getElementById("requestedNameStatus");
+
+  if(requestedClientName){
+    if(search) search.value=requestedClientName;
+    if(status) status.textContent='השם שהתקבל מתוכנית השיקום: ' + requestedClientName;
+  }else{
+    if(status) status.textContent='לא התקבל שם מתוכנית השיקום';
+  }
+}
 
 function normalizePersonNameForMatch(value){
   return String(value || "")
@@ -722,11 +736,14 @@ function selectRequestedClientByName(){
   });
 
   if(!best || bestScore<60){
+    selectedEmployee=null;
     const nameSearch=document.getElementById("nameSearch");
     if(nameSearch){
       nameSearch.value=requestedClientName;
       renderPeople();
     }
+    const status=document.getElementById("requestedNameStatus");
+    if(status) status.textContent='השם שהתקבל מתוכנית השיקום: ' + requestedClientName + ' — לא נמצא התאמה אוטומטית';
     return false;
   }
 
@@ -737,7 +754,10 @@ function selectRequestedClientByName(){
   );
 
   const nameSearch=document.getElementById("nameSearch");
-  if(nameSearch) nameSearch.value="";
+  if(nameSearch) nameSearch.value=requestedClientName;
+
+  const status=document.getElementById("requestedNameStatus");
+  if(status) status.textContent='השם שהתקבל מתוכנית השיקום: ' + requestedClientName + ' — נמצאה התאמה: ' + best.name;
 
   return true;
 }
@@ -871,7 +891,7 @@ async function loadYearFolder(year){
 
   folderStatus.textContent=`נטענו ${bound.files.length} קבצים · ${employees.length} אנשים`;
   folderName.textContent=bound.folderName || "תיקייה נבחרה";
-  document.getElementById("nameSearch").value="";
+  if(!requestedClientName) document.getElementById("nameSearch").value="";
   document.getElementById("idSearch").value="";
   renderPeople();
   renderDashboard();
@@ -1494,6 +1514,7 @@ document.getElementById("dayFileInput").onchange=e=>{
 };
 
 renderYears();
+showTransferredNameImmediately();
 renderPeople();
 
 loadYearFolder(selectedYear);
