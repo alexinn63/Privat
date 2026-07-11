@@ -655,6 +655,63 @@ let employees = [];
 
 let selectedEmployee = null;
 
+
+const requestedClientName = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get("name") || "";
+  } catch(e) {
+    return "";
+  }
+})();
+
+function normalizePersonNameForMatch(value){
+  return String(value || "")
+    .replace(/\u00a0/g, " ")
+    .replace(/[\u200e\u200f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function reverseNameParts(value){
+  const parts = normalizePersonNameForMatch(value).split(" ").filter(Boolean);
+  return parts.length > 1 ? [...parts].reverse().join(" ") : parts.join(" ");
+}
+
+function selectRequestedClientByName(){
+  const wanted = normalizePersonNameForMatch(requestedClientName);
+  if(!wanted || !employees.length) return false;
+
+  let match = employees.find(e =>
+    normalizePersonNameForMatch(e.name) === wanted
+  );
+
+  if(!match){
+    const wantedReversed = reverseNameParts(wanted);
+    match = employees.find(e => {
+      const candidate = normalizePersonNameForMatch(e.name);
+      return candidate === wantedReversed || reverseNameParts(candidate) === wanted;
+    });
+  }
+
+  if(!match){
+    match = employees.find(e => {
+      const candidate = normalizePersonNameForMatch(e.name);
+      return candidate.includes(wanted) || wanted.includes(candidate);
+    });
+  }
+
+  if(!match) return false;
+
+  selectedEmployee = match;
+  selectedMonthIndex = Math.max(
+    0,
+    match.days.map(v => v !== null).lastIndexOf(true)
+  );
+  return true;
+}
+
+
 const YEARS_STORAGE_KEY = "giva_dashboard_years_v1";
 function loadSavedYears(){
   try{
@@ -771,6 +828,7 @@ async function loadYearFolder(year){
 
   loadedRows=bound.rows;
   buildEmployeesFromRows(bound.rows);
+  selectRequestedClientByName();
 
   if(!selectedEmployee){
     showEmptyState("לא נמצאו נתונים מתאימים בקבצי Excel שבתיקייה.");
