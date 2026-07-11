@@ -77,6 +77,45 @@ body{
 .year-list{
   display:grid;
   gap:6px;
+  max-height:260px;
+  overflow-y:auto;
+  padding-left:2px;
+}
+.year-row{
+  display:grid;
+  grid-template-columns:1fr 32px;
+  gap:6px;
+  align-items:center;
+}
+.year-actions{
+  display:flex;
+  gap:6px;
+  margin-top:8px;
+}
+.year-mini-btn{
+  border:1px solid var(--line);
+  background:#fafbfe;
+  color:#364055;
+  border-radius:8px;
+  width:32px;
+  height:32px;
+  cursor:pointer;
+  font-size:16px;
+  line-height:1;
+}
+.year-mini-btn:hover{
+  background:#f4f7ff;
+  border-color:#b8c8ee;
+}
+.year-add-btn{
+  width:100%;
+  border:1px dashed #b8c8ee;
+  background:#f7f9ff;
+  color:var(--blue);
+  border-radius:9px;
+  padding:9px 10px;
+  cursor:pointer;
+  font-size:13px;
 }
 .year-btn{
   border:1px solid var(--line);
@@ -121,6 +160,12 @@ body{
 }
 .btn.primary{background:var(--blue);color:#fff}
 .btn.soft{background:#edf3ff;color:var(--blue)}
+a.btn{
+  display:block;
+  text-align:center;
+  text-decoration:none;
+  box-sizing:border-box;
+}
 .note{
   font-size:11px;
   line-height:1.55;
@@ -291,6 +336,28 @@ body{
   font-size:11px;
   color:var(--muted);
 }
+.chart-inline-legend{
+  display:flex;
+  align-items:center;
+  gap:14px;
+  direction:rtl;
+  font-size:11px;
+  color:var(--muted);
+  white-space:nowrap;
+}
+.chart-inline-legend .item{
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.chart-inline-legend .dot{
+  width:10px;
+  height:10px;
+  border-radius:50%;
+  flex:0 0 10px;
+}
+.chart-inline-legend .days{background:#2563a8}
+.chart-inline-legend .salary{background:#93c5fd}
 .chart-wrap{height:310px}
 .bottom-grid{
   display:grid;
@@ -409,26 +476,31 @@ canvas{direction:ltr;}
     <div>
       <div class="section-title">בחירת שנה</div>
       <div class="year-list" id="yearList"></div>
+      <div class="year-actions"><button class="year-add-btn" id="addYearBtn">+ הוספת שנה</button></div>
     </div>
 
     <div class="folder-card">
       <div class="folder-row">
-        <span>תיקיית השנה</span>
-        <span class="status" id="folderStatus">טרם נבחרה</span>
+        <span>תיקיית נתונים</span>
+        <span class="status" id="folderStatus">לא נבחרה</span>
       </div>
-      <button class="btn soft" id="folderBtn">בחירת תיקיית שנה</button>
-      <input id="folderInput" type="file" webkitdirectory class="hidden" />
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
+        שנה נבחרת: <span id="selectedYearLabel">—</span>
+      </div>
+      <button class="btn primary" id="folderBtn" type="button">בחירת תיקייה לשנה זו</button>
+      <input id="folderInput" type="file" webkitdirectory directory multiple class="hidden" />
+      <div class="person-check-file" id="boundFolderName" style="margin-top:8px">טרם נבחרה תיקייה</div>
     </div>
 
     <div class="note">
-      לאחר בחירת שנה ניתן לקשר את תיקיית השנה. הקישור מיועד להישמר בגרסה העובדת של המערכת.
+      בחר שנה ולאחר מכן בחר את תיקיית הנתונים שלה. אין צורך בשרת מקומי.
     </div>
   </aside>
 
   <main class="main">
     <section class="empty-state" id="emptyState">
       <div class="title">אין נתונים להצגה</div>
-      <div>יש לבחור שנה ולחבר תיקיית שנה המכילה קבצי ריכוז מפעל.</div>
+      <div>יש לבחור שנה ולבחור את תיקיית הנתונים שלה.</div>
     </section>
 
     <div id="dashboardContent" class="main" style="display:none">
@@ -500,7 +572,10 @@ canvas{direction:ltr;}
     <section class="card panel">
       <div class="card-head">
         <h3>ימי נוכחות ושכר לפי חודש</h3>
-        <div class="legend-note">כחול כהה = ימים · כחול בהיר = שכר</div>
+        <div class="chart-inline-legend" aria-label="מקרא הגרף">
+          <span class="item"><span class="dot days"></span>ימי נוכחות</span>
+          <span class="item"><span class="dot salary"></span>שכר</span>
+        </div>
       </div>
       <div class="chart-wrap"><canvas id="mainChart"></canvas></div>
     </section>
@@ -579,7 +654,21 @@ const months = ["ינואר","פברואר","מרץ","אפריל","מאי","יו
 let employees = [];
 
 let selectedEmployee = null;
-let selectedYear = 2026;
+
+const YEARS_STORAGE_KEY = "giva_dashboard_years_v1";
+function loadSavedYears(){
+  try{
+    const saved = JSON.parse(localStorage.getItem(YEARS_STORAGE_KEY) || "null");
+    if(Array.isArray(saved) && saved.length){
+      return saved.map(Number).filter(Number.isFinite).sort((a,b)=>a-b);
+    }
+  }catch(e){}
+  return [2021,2022,2023,2024,2025,2026];
+}
+let availableYears = loadSavedYears();
+let selectedYear = availableYears.includes(new Date().getFullYear())
+  ? new Date().getFullYear()
+  : availableYears[availableYears.length-1];
 let selectedMonthIndex = 0;
 let charts = {};
 let loadedRows = [];
@@ -621,74 +710,6 @@ function fmt(n){
     minimumFractionDigits:2,
     maximumFractionDigits:2
   });
-}
-
-
-function normalizeText(v){
-  return String(v ?? "").trim().replace(/\s+/g," ");
-}
-
-function normalizeId(v){
-  return String(v ?? "").replace(/\D/g,"");
-}
-
-function findHeaderIndex(headers, candidates){
-  const clean=headers.map(h=>normalizeText(h).replace(/[״"]/g,'"'));
-  for(const c of candidates){
-    const idx=clean.findIndex(h=>h===c || h.includes(c));
-    if(idx>=0) return idx;
-  }
-  return -1;
-}
-
-function monthFromFilename(name){
-  const m=name.match(/(?:^|\D)(0?[1-9]|1[0-2])\.(\d{2})(?:\D|$)/);
-  return m ? Number(m[1]) : null;
-}
-
-async function parseWorkbookFile(file){
-  const month=monthFromFilename(file.name);
-  if(!month) return [];
-
-  const buf=await file.arrayBuffer();
-  const wb=XLSX.read(buf,{type:"array",cellDates:false,raw:true});
-  const sheetName=wb.SheetNames.find(n=>normalizeText(n)==="ריכוז") || wb.SheetNames[0];
-  const ws=wb.Sheets[sheetName];
-  const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:"",blankrows:false,raw:true});
-  if(!rows.length) return [];
-
-  let headerRow=0;
-  for(let i=0;i<Math.min(rows.length,10);i++){
-    const txt=rows[i].map(normalizeText).join("|");
-    if(txt.includes("תעודת זהות") && txt.includes("נכח")){ headerRow=i; break; }
-  }
-
-  const headers=rows[headerRow];
-  const nameIdx=findHeaderIndex(headers,["שם פרטי ושם משפחה"]);
-  const idIdx=findHeaderIndex(headers,["תעודת זהות"]);
-  const daysIdx=findHeaderIndex(headers,['נכח סה"כ','נכח סה״כ']);
-  const salaryIdx=findHeaderIndex(headers,['שכר ג.ב.ע. 100%']);
-
-  if(nameIdx<0 || idIdx<0 || daysIdx<0 || salaryIdx<0){
-    throw new Error("INVALID_STRUCTURE");
-  }
-
-  const out=[];
-  for(let i=headerRow+1;i<rows.length;i++){
-    const r=rows[i];
-    const id=normalizeId(r[idIdx]);
-    const name=normalizeText(r[nameIdx]);
-    if(!name || id.length<5) continue;
-    out.push({
-      year:selectedYear,
-      month,
-      name,
-      id,
-      days:Number(r[daysIdx]||0),
-      salary:Number(r[salaryIdx]||0)
-    });
-  }
-  return out;
 }
 
 function buildEmployeesFromRows(rows){
@@ -733,64 +754,34 @@ function buildEmployeesFromRows(rows){
     : 0;
 }
 
-async function loadYearFolder(files){
-  const excelFiles=[...files].filter(f=>/\.(xlsx|xlsm|xls)$/i.test(f.name) && f.name.includes("ריכוז מפעל"));
+async function loadYearFolder(year){
+  const folderStatus=document.getElementById("folderStatus");
+  const folderName=document.getElementById("boundFolderName");
+  const bound=yearFolderFiles[year];
 
-  if(!excelFiles.length){
+  if(!bound){
     employees=[];
     selectedEmployee=null;
-    showEmptyState('לא נמצאו קבצי ריכוז מפעל בתיקייה שנבחרה.');
-    document.getElementById("folderStatus").textContent="לא נמצאו קבצים";
+    folderStatus.textContent="לא נבחרה";
+    folderName.textContent="טרם נבחרה תיקייה";
+    showEmptyState(`לא נבחרה תיקייה עבור ${year}. לחץ על "בחירת תיקייה לשנה זו".`);
     renderPeople();
     return;
   }
 
-  document.getElementById("folderStatus").textContent="טוען נתונים...";
-  const all=[];
-  const errors=[];
-
-  for(const f of excelFiles){
-    try{
-      const rows=await parseWorkbookFile(f);
-      all.push(...rows);
-    }catch(err){
-      errors.push(f.name);
-      console.error("Failed to read",f.name,err);
-    }
-  }
-
-  if(errors.length){
-    employees=[];
-    selectedEmployee=null;
-    showEmptyState(
-      'לא ניתן לקרוא את הקובץ. מבנה הקובץ אינו תואם לקובץ "ריכוז מפעל".'
-    );
-    document.getElementById("folderStatus").textContent="מבנה קובץ לא תקין";
-    renderPeople();
-    return;
-  }
-
-  if(!all.length){
-    employees=[];
-    selectedEmployee=null;
-    showEmptyState("לא נמצאו נתוני עובדים בקבצים שנבחרו.");
-    document.getElementById("folderStatus").textContent="אין נתונים";
-    renderPeople();
-    return;
-  }
-
-  loadedRows=all;
-  yearFolderFiles[selectedYear]=excelFiles.map(f=>f.name);
-  buildEmployeesFromRows(all);
+  loadedRows=bound.rows;
+  buildEmployeesFromRows(bound.rows);
 
   if(!selectedEmployee){
-    showEmptyState("לא נמצאו עובדים בקבצים שנבחרו.");
-    document.getElementById("folderStatus").textContent="אין עובדים";
+    showEmptyState("לא נמצאו נתונים מתאימים בקבצי Excel שבתיקייה.");
+    folderStatus.textContent="אין נתונים";
+    folderName.textContent=bound.folderName || "תיקייה נבחרה";
     renderPeople();
     return;
   }
 
-  document.getElementById("folderStatus").textContent=`נטענו ${excelFiles.length} קבצים`;
+  folderStatus.textContent=`נטענו ${bound.files.length} קבצים`;
+  folderName.textContent=bound.folderName || "תיקייה נבחרה";
   document.getElementById("nameSearch").value="";
   document.getElementById("idSearch").value="";
   renderPeople();
@@ -815,23 +806,237 @@ function showDashboard(){
   if(content) content.style.display="grid";
 }
 
+
+function cleanText(v){
+  return String(v ?? "").trim();
+}
+
+function cleanId(v){
+  return cleanText(v).replace(/\D/g,"");
+}
+
+function toNumber(v){
+  if(v===null || v===undefined || v==="") return 0;
+  if(typeof v==="number") return v;
+  const s=String(v).replace(/[₪,\s]/g,"");
+  const n=Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function headerIndex(headers, words){
+  const normalized=headers.map(h=>cleanText(h).toLowerCase());
+  for(const word of words){
+    const idx=normalized.findIndex(h=>h.includes(word));
+    if(idx>=0) return idx;
+  }
+  return -1;
+}
+
+function monthFromText(text){
+  const s=String(text||"").toLowerCase();
+  const heMonths={
+    "ינואר":1,"פברואר":2,"מרץ":3,"אפריל":4,"מאי":5,"יוני":6,
+    "יולי":7,"אוגוסט":8,"ספטמבר":9,"אוקטובר":10,"נובמבר":11,"דצמבר":12
+  };
+  for(const [name,num] of Object.entries(heMonths)){
+    if(s.includes(name)) return num;
+  }
+  const m=s.match(/(?:^|\D)(1[0-2]|0?[1-9])(?:\D|$)/);
+  return m ? Number(m[1]) : null;
+}
+
+async function parseExcelFile(file){
+  const buffer=await file.arrayBuffer();
+  const workbook=XLSX.read(buffer,{type:"array",cellDates:true});
+  const out=[];
+
+  for(const sheetName of workbook.SheetNames){
+    const sheet=workbook.Sheets[sheetName];
+    const rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:""});
+    if(!rows.length) continue;
+
+    let headerRow=-1;
+    let idx=null;
+
+    for(let r=0;r<Math.min(rows.length,25);r++){
+      const headers=rows[r].map(cleanText);
+      const idIdx=headerIndex(headers,["ת.ז","תעודת זהות","זהות","id"]);
+      const nameIdx=headerIndex(headers,["שם מלא","שם","name"]);
+      const daysIdx=headerIndex(headers,["ימי נוכחות","נוכחות","ימים","days"]);
+      const salaryIdx=headerIndex(headers,["שכר","salary"]);
+      const monthIdx=headerIndex(headers,["חודש","month"]);
+
+      if(idIdx>=0 && nameIdx>=0 && daysIdx>=0 && salaryIdx>=0){
+        headerRow=r;
+        idx={idIdx,nameIdx,daysIdx,salaryIdx,monthIdx};
+        break;
+      }
+    }
+
+    if(headerRow<0) continue;
+
+    const fallbackMonth=monthFromText(file.name+" "+sheetName);
+
+    for(let r=headerRow+1;r<rows.length;r++){
+      const row=rows[r];
+      const id=cleanId(row[idx.idIdx]);
+      const name=cleanText(row[idx.nameIdx]);
+      if(!id || !name) continue;
+
+      let month=idx.monthIdx>=0 ? row[idx.monthIdx] : fallbackMonth;
+      if(month instanceof Date) month=month.getMonth()+1;
+      if(typeof month==="string" && !/^\d+$/.test(month.trim())){
+        month=monthFromText(month);
+      }
+      month=Number(month);
+
+      if(!Number.isInteger(month) || month<1 || month>12) continue;
+
+      out.push({
+        id,
+        name,
+        month,
+        days:toNumber(row[idx.daysIdx]),
+        salary:toNumber(row[idx.salaryIdx])
+      });
+    }
+  }
+
+  return out;
+}
+
+async function bindFolderToSelectedYear(files){
+  const excelFiles=[...files].filter(f=>/\.(xlsx|xls|xlsm)$/i.test(f.name));
+  if(!excelFiles.length){
+    alert("לא נמצאו קבצי Excel בתיקייה שנבחרה.");
+    return;
+  }
+
+  const folderStatus=document.getElementById("folderStatus");
+  folderStatus.textContent="טוען נתונים...";
+
+  const allRows=[];
+  const parsedNames=[];
+
+  for(const file of excelFiles){
+    try{
+      const rows=await parseExcelFile(file);
+      if(rows.length){
+        allRows.push(...rows);
+        parsedNames.push(file.name);
+      }
+    }catch(err){
+      console.error("Failed to parse",file.name,err);
+    }
+  }
+
+  if(!allRows.length){
+    folderStatus.textContent="אין נתונים";
+    alert("לא הצלחתי למצוא נתוני שם, ת.ז., נוכחות ושכר בקבצי ה-Excel שבתיקייה.");
+    return;
+  }
+
+  const firstPath=excelFiles[0].webkitRelativePath || "";
+  const folderName=firstPath ? firstPath.split("/")[0] : "תיקייה נבחרה";
+
+  yearFolderFiles[selectedYear]={
+    rows:allRows,
+    files:parsedNames,
+    folderName
+  };
+
+  await loadYearFolder(selectedYear);
+}
+
+document.getElementById("folderBtn").onclick=()=>{
+  document.getElementById("folderInput").click();
+};
+
+document.getElementById("folderInput").onchange=async(e)=>{
+  const files=[...e.target.files];
+  if(!files.length) return;
+  await bindFolderToSelectedYear(files);
+  e.target.value="";
+};
+
+function saveYears(){
+  localStorage.setItem(YEARS_STORAGE_KEY, JSON.stringify(availableYears));
+}
+
 function renderYears(){
   const wrap = document.getElementById("yearList");
   wrap.innerHTML="";
-  [2021,2022,2023,2024,2025,2026].forEach(y=>{
+  const selectedYearLabel=document.getElementById("selectedYearLabel");
+  if(selectedYearLabel) selectedYearLabel.textContent=selectedYear;
+
+  availableYears.forEach(y=>{
+    const row=document.createElement("div");
+    row.className="year-row";
+
     const b=document.createElement("button");
     b.className="year-btn"+(y===selectedYear?" active":"");
     b.textContent=y;
     b.onclick=()=>{
       selectedYear=y;
-      selectedMonthIndex = y < 2026 ? 11 : selectedEmployee.days.length-1;
       renderYears();
-      document.getElementById("folderStatus").textContent="לא חוברה";
-      renderDashboard();
+      loadYearFolder(y);
     };
-    wrap.appendChild(b);
+
+    const remove=document.createElement("button");
+    remove.className="year-mini-btn";
+    remove.type="button";
+    remove.title="הסרת שנה מהרשימה";
+    remove.textContent="−";
+    remove.onclick=()=>{
+      if(availableYears.length===1){
+        alert("חייבת להישאר לפחות שנה אחת.");
+        return;
+      }
+      const ok=confirm(`להסיר את ${y} מהרשימה?
+הקבצים והתיקייה לא יימחקו.`);
+      if(!ok) return;
+
+      availableYears=availableYears.filter(v=>v!==y);
+      delete yearFolderFiles[y];
+      if(selectedYear===y){
+        selectedYear=availableYears[availableYears.length-1];
+        saveYears();
+        renderYears();
+        loadYearFolder(selectedYear);
+      }else{
+        saveYears();
+        renderYears();
+      }
+    };
+
+    row.appendChild(b);
+    row.appendChild(remove);
+    wrap.appendChild(row);
   });
 }
+
+document.getElementById("addYearBtn").onclick=()=>{
+  const suggested = availableYears.length ? Math.max(...availableYears)+1 : new Date().getFullYear();
+  const raw=prompt("הזן שנה חדשה:", String(suggested));
+  if(raw===null) return;
+  const year=Number(String(raw).trim());
+
+  if(!Number.isInteger(year) || year<1900 || year>2200){
+    alert("יש להזין שנה תקינה.");
+    return;
+  }
+  if(availableYears.includes(year)){
+    alert("השנה כבר קיימת ברשימה.");
+    return;
+  }
+
+  availableYears.push(year);
+  availableYears.sort((a,b)=>a-b);
+  selectedYear=year;
+  saveYears();
+  renderYears();
+  loadYearFolder(year);
+};
 
 function renderMonths(){
   const wrap=document.getElementById("monthTabs");
@@ -866,7 +1071,7 @@ function renderPeople(){
   const list=document.getElementById("personList");
   list.innerHTML="";
   if(!employees.length){
-    list.innerHTML='<div style="font-size:12px;color:var(--muted);padding:10px">אין נתונים — יש לחבר תיקיית שנה</div>';
+    list.innerHTML='<div style="font-size:12px;color:var(--muted);padding:10px">אין נתונים — יש לבחור תיקייה עבור השנה שנבחרה</div>';
     return;
   }
 
@@ -948,7 +1153,7 @@ function destroyCharts(){
 function renderDashboard(){
   const e=selectedEmployee;
   if(!e){
-    showEmptyState("אין נתונים — יש לחבר תיקיית שנה");
+    showEmptyState("אין נתונים — יש לבחור תיקייה עבור השנה שנבחרה");
     return;
   }
   showDashboard();
@@ -1017,10 +1222,10 @@ function renderDashboard(){
     options:{
       responsive:true,
       maintainAspectRatio:false,
-      layout:{padding:{top:24,left:18}},
+      layout:{padding:{top:8,left:18}},
       interaction:{mode:"index",intersect:false},
       plugins:{
-        legend:{position:"top",rtl:true,labels:{usePointStyle:true,boxWidth:8,font:{size:11,weight:"normal"}}},
+        legend:{display:false},
         tooltip:{rtl:true,callbacks:{
           label:(ctx)=>ctx.dataset.label==="שכר"?` שכר: ₪${fmt(ctx.raw)}`:` ימי נוכחות: ${ctx.raw}`
         }}
@@ -1078,11 +1283,6 @@ function renderDashboard(){
 document.getElementById("nameSearch").addEventListener("input",renderPeople);
 document.getElementById("idSearch").addEventListener("input",renderPeople);
 
-document.getElementById("folderBtn").onclick=()=>document.getElementById("folderInput").click();
-document.getElementById("folderInput").onchange=async e=>{
-  await loadYearFolder(e.target.files);
-};
-
 document.getElementById("dayFileBtn").onclick=()=>document.getElementById("dayFileInput").click();
 document.getElementById("dayFileInput").onchange=e=>{
   const f=e.target.files[0];
@@ -1091,7 +1291,8 @@ document.getElementById("dayFileInput").onchange=e=>{
 
 renderYears();
 renderPeople();
-showEmptyState("יש לבחור שנה ולחבר תיקיית שנה המכילה קבצי ריכוז מפעל.");
+
+loadYearFolder(selectedYear);
 </script>
 </body>
 </html>
