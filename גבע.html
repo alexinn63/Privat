@@ -780,7 +780,7 @@ async function loadYearFolder(year){
     return;
   }
 
-  folderStatus.textContent=`נטענו ${bound.files.length} קבצים`;
+  folderStatus.textContent=`נטענו ${bound.files.length} קבצים · ${employees.length} אנשים`;
   folderName.textContent=bound.folderName || "תיקייה נבחרה";
   document.getElementById("nameSearch").value="";
   document.getElementById("idSearch").value="";
@@ -807,33 +807,61 @@ function showDashboard(){
 }
 
 
+
 function cleanText(v){
-  return String(v ?? "").trim();
+  return String(v ?? "").replace(/\u00a0/g," ").trim();
 }
 
 function cleanId(v){
-  return cleanText(v).replace(/\D/g,"");
+  let s=cleanText(v);
+  if(typeof v==="number" && Number.isFinite(v)) s=String(Math.trunc(v));
+  const digits=s.replace(/\D/g,"");
+  return digits ? digits.padStart(9,"0") : "";
 }
 
 function toNumber(v){
   if(v===null || v===undefined || v==="") return 0;
-  if(typeof v==="number") return v;
-  const s=String(v).replace(/[₪,\s]/g,"");
+  if(typeof v==="number") return Number.isFinite(v) ? v : 0;
+  let s=String(v)
+    .replace(/[₪,\s]/g,"")
+    .replace(/[()]/g,m=>m==="("? "-" : "")
+    .replace(/[^\d.\-]/g,"");
   const n=Number(s);
   return Number.isFinite(n) ? n : 0;
 }
 
-function headerIndex(headers, words){
-  const normalized=headers.map(h=>cleanText(h).toLowerCase());
-  for(const word of words){
-    const idx=normalized.findIndex(h=>h.includes(word));
+function normalizeHeader(v){
+  return cleanText(v)
+    .toLowerCase()
+    .replace(/["'׳״`]/g,"")
+    .replace(/[.:;,()\[\]{}\-_/\\]/g," ")
+    .replace(/\s+/g," ")
+    .trim();
+}
+
+function findHeader(headers, aliases){
+  const normalized=headers.map(normalizeHeader);
+
+  // First pass: exact matches in the priority order listed above.
+  for(const alias of aliases){
+    const a=normalizeHeader(alias);
+    const idx=normalized.findIndex(h=>h===a);
+    if(idx>=0) return idx;
+  }
+
+  // Second pass: cautious partial matching. Ignore very short generic aliases
+  // when a more specific column name exists.
+  for(const alias of aliases){
+    const a=normalizeHeader(alias);
+    if(a.length<4) continue;
+    const idx=normalized.findIndex(h=>h.includes(a) || a.includes(h));
     if(idx>=0) return idx;
   }
   return -1;
 }
 
 function monthFromText(text){
-  const s=String(text||"").toLowerCase();
+  const s=normalizeHeader(text);
   const heMonths={
     "ינואר":1,"פברואר":2,"מרץ":3,"אפריל":4,"מאי":5,"יוני":6,
     "יולי":7,"אוגוסט":8,"ספטמבר":9,"אוקטובר":10,"נובמבר":11,"דצמבר":12
@@ -841,68 +869,149 @@ function monthFromText(text){
   for(const [name,num] of Object.entries(heMonths)){
     if(s.includes(name)) return num;
   }
-  const m=s.match(/(?:^|\D)(1[0-2]|0?[1-9])(?:\D|$)/);
-  return m ? Number(m[1]) : null;
+  const patterns=[
+    /(?:^|\D)(0?[1-9]|1[0-2])[\-_./](?:20)?\d{2,4}(?:\D|$)/,
+    /(?:^|\D)(?:20)?\d{2,4}[\-_./](0?[1-9]|1[0-2])(?:\D|$)/,
+    /(?:^|\D)(0?[1-9]|1[0-2])(?:\D|$)/
+  ];
+  for(const p of patterns){
+    const m=String(text||"").match(p);
+    if(m) return Number(m[1]);
+  }
+  return null;
+}
+
+function valueAt(row, idx){
+  return idx>=0 && idx<row.length ? row[idx] : "";
+}
+
+function findMonthInRow(row, monthIdx, dateIdx, fallbackMonth){
+  let month = monthIdx>=0 ? valueAt(row,monthIdx) : "";
+  if(month instanceof Date) return month.getMonth()+1;
+  if(typeof month==="number" && Number.isInteger(month) && month>=1 && month<=12) return month;
+  if(month) {
+    const parsed=monthFromText(month);
+    if(parsed) return parsed;
+  }
+
+  const dateVal=dateIdx>=0 ? valueAt(row,dateIdx) : "";
+  if(dateVal instanceof Date) return dateVal.getMonth()+1;
+  if(dateVal){
+    const parsed=monthFromText(dateVal);
+    if(parsed) return parsed;
+  }
+  return fallbackMonth;
+}
+
+
+function normalizeExactHeader(v){
+  return String(v ?? "")
+    .trim()
+    .replace(/\s+/g," ")
+    .replace(/[״"]/g,'"');
+}
+
+function findExactHeaderIndex(headers, candidates){
+  const clean = headers.map(normalizeExactHeader);
+  for(const candidate of candidates){
+    const c = normalizeExactHeader(candidate);
+    const idx = clean.findIndex(h => h === c);
+    if(idx >= 0) return idx;
+  }
+  return -1;
+}
+
+function monthFromFileNameExact(name){
+  const match = String(name || "").match(/(?:^|\D)(0?[1-9]|1[0-2])\.(\d{2})(?:\D|$)/);
+  return match ? Number(match[1]) : null;
 }
 
 async function parseExcelFile(file){
-  const buffer=await file.arrayBuffer();
-  const workbook=XLSX.read(buffer,{type:"array",cellDates:true});
-  const out=[];
+  const month = monthFromFileNameExact(file.name);
+  if(!month) return [];
 
-  for(const sheetName of workbook.SheetNames){
-    const sheet=workbook.Sheets[sheetName];
-    const rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:""});
-    if(!rows.length) continue;
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer,{
+    type:"array",
+    cellDates:false,
+    raw:true
+  });
 
-    let headerRow=-1;
-    let idx=null;
+  const sheetName =
+    workbook.SheetNames.find(name => normalizeExactHeader(name) === "ריכוז") ||
+    workbook.SheetNames[0];
 
-    for(let r=0;r<Math.min(rows.length,25);r++){
-      const headers=rows[r].map(cleanText);
-      const idIdx=headerIndex(headers,["ת.ז","תעודת זהות","זהות","id"]);
-      const nameIdx=headerIndex(headers,["שם מלא","שם","name"]);
-      const daysIdx=headerIndex(headers,["ימי נוכחות","נוכחות","ימים","days"]);
-      const salaryIdx=headerIndex(headers,["שכר","salary"]);
-      const monthIdx=headerIndex(headers,["חודש","month"]);
+  const sheet = workbook.Sheets[sheetName];
+  const rows = XLSX.utils.sheet_to_json(sheet,{
+    header:1,
+    defval:"",
+    blankrows:false,
+    raw:true
+  });
 
-      if(idIdx>=0 && nameIdx>=0 && daysIdx>=0 && salaryIdx>=0){
-        headerRow=r;
-        idx={idIdx,nameIdx,daysIdx,salaryIdx,monthIdx};
-        break;
-      }
-    }
+  if(!rows.length) return [];
 
-    if(headerRow<0) continue;
-
-    const fallbackMonth=monthFromText(file.name+" "+sheetName);
-
-    for(let r=headerRow+1;r<rows.length;r++){
-      const row=rows[r];
-      const id=cleanId(row[idx.idIdx]);
-      const name=cleanText(row[idx.nameIdx]);
-      if(!id || !name) continue;
-
-      let month=idx.monthIdx>=0 ? row[idx.monthIdx] : fallbackMonth;
-      if(month instanceof Date) month=month.getMonth()+1;
-      if(typeof month==="string" && !/^\d+$/.test(month.trim())){
-        month=monthFromText(month);
-      }
-      month=Number(month);
-
-      if(!Number.isInteger(month) || month<1 || month>12) continue;
-
-      out.push({
-        id,
-        name,
-        month,
-        days:toNumber(row[idx.daysIdx]),
-        salary:toNumber(row[idx.salaryIdx])
-      });
+  let headerRow = -1;
+  for(let i=0; i<Math.min(rows.length,15); i++){
+    const headers = rows[i].map(normalizeExactHeader);
+    if(
+      headers.includes("שם פרטי ושם משפחה") &&
+      headers.includes("תעודת זהות")
+    ){
+      headerRow = i;
+      break;
     }
   }
 
-  return out;
+  if(headerRow < 0) throw new Error("INVALID_STRUCTURE");
+
+  const headers = rows[headerRow];
+
+  const nameIdx = findExactHeaderIndex(headers,[
+    "שם פרטי ושם משפחה"
+  ]);
+
+  const idIdx = findExactHeaderIndex(headers,[
+    "תעודת זהות"
+  ]);
+
+  const daysIdx = findExactHeaderIndex(headers,[
+    'נכח סה"כ',
+    'נכח סה״כ'
+  ]);
+
+  const salaryIdx = findExactHeaderIndex(headers,[
+    "שכר ג.ב.ע. 100%"
+  ]);
+
+  if(nameIdx < 0 || idIdx < 0 || daysIdx < 0 || salaryIdx < 0){
+    throw new Error("INVALID_STRUCTURE");
+  }
+
+  const result = [];
+
+  for(let i=headerRow+1; i<rows.length; i++){
+    const row = rows[i];
+
+    const name = String(row[nameIdx] ?? "")
+      .trim()
+      .replace(/\s+/g," ");
+
+    const id = String(row[idIdx] ?? "")
+      .replace(/\D/g,"");
+
+    if(!name || id.length < 5) continue;
+
+    result.push({
+      id,
+      name,
+      month,
+      days:Number(row[daysIdx] || 0),
+      salary:Number(row[salaryIdx] || 0)
+    });
+  }
+
+  return result;
 }
 
 async function bindFolderToSelectedYear(files){
@@ -932,7 +1041,13 @@ async function bindFolderToSelectedYear(files){
 
   if(!allRows.length){
     folderStatus.textContent="אין נתונים";
-    alert("לא הצלחתי למצוא נתוני שם, ת.ז., נוכחות ושכר בקבצי ה-Excel שבתיקייה.");
+    const names=excelFiles.slice(0,8).map(f=>"• "+f.name).join("\n");
+    alert(
+      "הקבצים נבחרו, אך לא נמצאה טבלה מתאימה.\n\n" +
+      "נדרשות עמודות של שם, ת.ז., ימי נוכחות ושכר.\n" +
+      "החודש צריך להופיע בשם הקובץ, בשם הגיליון או בעמודת חודש/תאריך.\n\n" +
+      "קבצים שנבדקו:\n" + names
+    );
     return;
   }
 
