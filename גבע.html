@@ -160,6 +160,17 @@ body{
 }
 .btn.primary{background:var(--blue);color:#fff}
 .btn.soft{background:#edf3ff;color:var(--blue)}
+#folderApproveBtn{
+  border:2px solid var(--gold);
+  box-shadow:0 0 0 4px rgba(201,168,76,.25);
+  font-weight:600;
+  animation:approvePulse 1.6s ease-in-out infinite;
+}
+@keyframes approvePulse{
+  0%{box-shadow:0 0 0 3px rgba(201,168,76,.35);}
+  50%{box-shadow:0 0 0 9px rgba(201,168,76,.08);}
+  100%{box-shadow:0 0 0 3px rgba(201,168,76,.35);}
+}
 a.btn{
   display:block;
   text-align:center;
@@ -488,13 +499,14 @@ canvas{direction:ltr;}
         שנה נבחרת: <span id="selectedYearLabel">—</span>
       </div>
       <button class="btn primary" id="folderBtn" type="button">בחירת תיקייה לשנה זו</button>
+      <button class="btn soft hidden" id="folderApproveBtn" type="button" style="margin-top:6px">⚠ אשר גישה לתיקייה השמורה</button>
       <input id="folderInput" type="file" webkitdirectory directory multiple class="hidden" />
       <div class="person-check-file" id="boundFolderName" style="margin-top:8px">טרם נבחרה תיקייה</div>
       <div id="salarySourceNote" style="margin-top:7px;font-size:11px;color:var(--muted)">מקור נתונים: קבצי "ריכוז מפעל" בלבד · שכר מעמודה K</div>
     </div>
 
     <div class="note">
-      בחר שנה ולאחר מכן בחר את תיקיית הנתונים שלה. אין צורך בשרת מקומי.
+      בחר שנה ולאחר מכן בחר את תיקיית הנתונים שלה (פעם אחת למחשב). הדפדפן זוכר את התיקייה — בפעמים הבאות ייתכן שיוצג כפתור "אשר גישה" לאישור חד-פעמי בלבד. אין צורך בשרת מקומי.
     </div>
   </aside>
 
@@ -676,12 +688,83 @@ let loadedRows = [];
 let maxDaysByMonth = {};
 let yearFolderFiles = {};
 
+// ===== תמיכה בזכירת תיקייה לכל שנה (File System Access API + IndexedDB) =====
+// עובד ב-Chrome/Edge. בדפדפנים אחרים (Firefox/Safari) חוזר אוטומטית לבחירת תיקייה רגילה בכל פעם.
+const supportsFSAccess = typeof window.showDirectoryPicker === "function";
+const FS_DB_NAME="yachadDashboardDB";
+const FS_DB_STORE="folderHandles";
+let pendingHandles={}; // year -> handle שממתין לאישור גישה מחדש
+
+function idbOpen(){
+  return new Promise((resolve,reject)=>{
+    const req=indexedDB.open(FS_DB_NAME,1);
+    req.onupgradeneeded=()=>{
+      req.result.createObjectStore(FS_DB_STORE,{keyPath:"year"});
+    };
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+  });
+}
+
+async function saveFolderHandle(year, handle){
+  const db=await idbOpen();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(FS_DB_STORE,"readwrite");
+    tx.objectStore(FS_DB_STORE).put({year, handle});
+    tx.oncomplete=()=>resolve();
+    tx.onerror=()=>reject(tx.error);
+  });
+}
+
+async function getFolderHandle(year){
+  const db=await idbOpen();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(FS_DB_STORE,"readonly");
+    const req=tx.objectStore(FS_DB_STORE).get(year);
+    req.onsuccess=()=>resolve(req.result ? req.result.handle : null);
+    req.onerror=()=>reject(req.error);
+  });
+}
+
+async function deleteFolderHandle(year){
+  const db=await idbOpen();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(FS_DB_STORE,"readwrite");
+    tx.objectStore(FS_DB_STORE).delete(year);
+    tx.oncomplete=()=>resolve();
+    tx.onerror=()=>reject(tx.error);
+  });
+}
+
+async function collectFilesFromDirHandle(dirHandle, depth=0){
+  const files=[];
+  if(depth>4) return files; // הגנה מפני לולאה אינסופית של תיקיות מקוננות
+  for await (const [name, handle] of dirHandle.entries()){
+    if(handle.kind==="file"){
+      try{
+        const file=await handle.getFile();
+        files.push(file);
+      }catch(err){
+        console.error("קריאת קובץ נכשלה:",name,err);
+      }
+    }else if(handle.kind==="directory"){
+      const nested=await collectFilesFromDirHandle(handle, depth+1);
+      files.push(...nested);
+    }
+  }
+  return files;
+}
+
 const valueLabelsPlugin = {
   id:"valueLabels",
   afterDatasetsDraw(chart){
     const {ctx}=chart;
+    const isVertical = chart.options.indexAxis!=="y";
+    const barCount = chart.data.labels ? chart.data.labels.length : 0;
+    // ככל שיש יותר חודשים (עמודות צרות יותר) — פונט קטן יותר, כדי שהתווית לא תחרוג לרוחב העמודה השכנה
+    const fontSize = isVertical && barCount>8 ? 9 : 11;
     ctx.save();
-    ctx.font='11px "Segoe UI", Arial';
+    ctx.font=`${fontSize}px "Segoe UI", Arial`;
     ctx.fillStyle="#44506a";
     chart.data.datasets.forEach((dataset,datasetIndex)=>{
       const meta=chart.getDatasetMeta(datasetIndex);
@@ -689,15 +772,23 @@ const valueLabelsPlugin = {
         const raw=dataset.data[index];
         if(raw===null||raw===undefined) return;
         const isSalary = dataset.label==="שכר" || chart.canvas.id==="salaryChart";
-        const label = isSalary ? "₪"+fmt(raw) : String(raw);
         if(chart.options.indexAxis==="y"){
+          const label = isSalary ? "₪"+fmt(raw) : String(raw);
           ctx.textAlign="left";
           ctx.textBaseline="middle";
           ctx.fillText(label,element.x+7,element.y);
+        }else if(isSalary){
+          // הסכום בשורה עליונה, וסימן ₪ בשורה נפרדת מתחתיו (צמוד לעמודה) —
+          // כך רוחב כל שורה קטן יותר, והתווית לא נלעסת/חופפת לעמודות הסמוכות
+          ctx.textAlign="center";
+          ctx.textBaseline="bottom";
+          const lineGap=fontSize+3;
+          ctx.fillText(fmt(raw), element.x, element.y-10-lineGap);
+          ctx.fillText("₪", element.x, element.y-10);
         }else{
           ctx.textAlign="center";
           ctx.textBaseline="bottom";
-          ctx.fillText(label,element.x,element.y-(datasetIndex===0?2:14));
+          ctx.fillText(String(raw), element.x, element.y-2);
         }
       });
     });
@@ -936,7 +1027,7 @@ async function parseExcelFile(file){
   return out;
 }
 
-async function bindFolderToSelectedYear(files){
+async function bindFolderToSelectedYear(files, folderNameOverride){
   const excelFiles=[...files].filter(f=>
     /\.(xlsx|xls|xlsm)$/i.test(f.name) &&
     !f.name.startsWith("~$") &&
@@ -1001,7 +1092,7 @@ async function bindFolderToSelectedYear(files){
   }
 
   const firstPath=matchingFiles[0]?.file.webkitRelativePath || "";
-  const selectedFolderName=firstPath ? firstPath.split("/")[0] : "תיקייה נבחרה";
+  const selectedFolderName=folderNameOverride || (firstPath ? firstPath.split("/")[0] : "תיקייה נבחרה");
 
   yearFolderFiles[selectedYear]={
     rows:allRows,
@@ -1016,9 +1107,100 @@ async function bindFolderToSelectedYear(files){
   await loadYearFolder(selectedYear);
 }
 
-document.getElementById("folderBtn").onclick=()=>{
-  document.getElementById("folderInput").click();
+async function loadFilesFromDirHandle(year, dirHandle){
+  const folderStatus=document.getElementById("folderStatus");
+  const folderName=document.getElementById("boundFolderName");
+  folderStatus.textContent="טוען נתונים...";
+  folderName.textContent=`תיקייה: ${dirHandle.name}`;
+  const files=await collectFilesFromDirHandle(dirHandle);
+  await bindFolderToSelectedYear(files, dirHandle.name);
+}
+
+document.getElementById("folderBtn").onclick=async()=>{
+  if(supportsFSAccess){
+    try{
+      const dirHandle=await window.showDirectoryPicker({id:"yachad-year-"+selectedYear, mode:"read"});
+      await saveFolderHandle(selectedYear, dirHandle);
+      delete pendingHandles[selectedYear];
+      document.getElementById("folderApproveBtn").classList.add("hidden");
+      await loadFilesFromDirHandle(selectedYear, dirHandle);
+    }catch(err){
+      if(err && err.name==="AbortError") return; // המשתמש ביטל את הבחירה
+      console.error(err);
+      alert("שגיאה בבחירת התיקייה: "+(err && err.message ? err.message : err));
+    }
+  }else{
+    document.getElementById("folderInput").click();
+  }
 };
+
+document.getElementById("folderApproveBtn").onclick=async()=>{
+  const handle=pendingHandles[selectedYear];
+  if(!handle) return;
+  try{
+    const perm=await handle.requestPermission({mode:"read"});
+    if(perm==="granted"){
+      delete pendingHandles[selectedYear];
+      document.getElementById("folderApproveBtn").classList.add("hidden");
+      await loadFilesFromDirHandle(selectedYear, handle);
+    }else{
+      alert('הגישה לתיקייה נדחתה. ניתן ללחוץ על "בחירת תיקייה לשנה זו" ולבחור מחדש.');
+    }
+  }catch(err){
+    console.error(err);
+    alert("שגיאה באישור הגישה: "+(err && err.message ? err.message : err));
+  }
+};
+
+async function tryAutoLoadYear(year){
+  const approveBtn=document.getElementById("folderApproveBtn");
+  approveBtn.classList.add("hidden");
+  if(!supportsFSAccess) return false;
+
+  let handle;
+  try{
+    handle=await getFolderHandle(year);
+  }catch(err){
+    console.error("שגיאה בקריאת התיקייה השמורה:",err);
+    return false;
+  }
+  if(!handle) return false;
+
+  let perm;
+  try{
+    perm=await handle.queryPermission({mode:"read"});
+  }catch(err){
+    console.error(err);
+    return false;
+  }
+
+  if(perm==="granted"){
+    await loadFilesFromDirHandle(year, handle);
+    return true;
+  }
+
+  // הגישה נשמרה בעבר, אך הדפדפן דורש אישור מחדש בכל הפעלה — הצגת כפתור אישור במקום פתיחת דיאלוג בחירה חדש
+  pendingHandles[year]=handle;
+  document.getElementById("folderStatus").textContent="נדרש אישור גישה";
+  document.getElementById("boundFolderName").textContent=`תיקייה שמורה: ${handle.name} — לחץ על "אשר גישה לתיקייה השמורה"`;
+  approveBtn.classList.remove("hidden");
+  return false;
+}
+
+async function selectYear(year){
+  selectedYear=year;
+  renderYears();
+
+  if(yearFolderFiles[year]){
+    await loadYearFolder(year);
+    return;
+  }
+
+  const autoLoaded=await tryAutoLoadYear(year);
+  if(!autoLoaded && !pendingHandles[year]){
+    await loadYearFolder(year);
+  }
+}
 
 document.getElementById("folderInput").onchange=async(e)=>{
   const files=[...e.target.files];
@@ -1045,9 +1227,7 @@ function renderYears(){
     b.className="year-btn"+(y===selectedYear?" active":"");
     b.textContent=y;
     b.onclick=()=>{
-      selectedYear=y;
-      renderYears();
-      loadYearFolder(y);
+      selectYear(y);
     };
 
     const remove=document.createElement("button");
@@ -1066,11 +1246,14 @@ function renderYears(){
 
       availableYears=availableYears.filter(v=>v!==y);
       delete yearFolderFiles[y];
+      delete pendingHandles[y];
+      if(supportsFSAccess){
+        deleteFolderHandle(y).catch(err=>console.error(err));
+      }
       if(selectedYear===y){
         selectedYear=availableYears[availableYears.length-1];
         saveYears();
-        renderYears();
-        loadYearFolder(selectedYear);
+        selectYear(selectedYear);
       }else{
         saveYears();
         renderYears();
@@ -1100,10 +1283,8 @@ document.getElementById("addYearBtn").onclick=()=>{
 
   availableYears.push(year);
   availableYears.sort((a,b)=>a-b);
-  selectedYear=year;
   saveYears();
-  renderYears();
-  loadYearFolder(year);
+  selectYear(year);
 };
 
 function renderMonths(){
@@ -1262,6 +1443,12 @@ function renderDashboard(){
   const daysData=e.days.slice(0,chartCount);
   const salaryData=e.salary.slice(0,chartCount);
 
+  // חישוב תקרה דינמית לכל ציר, כדי שתמיד יישאר רווח מעל העמודה הגבוהה ביותר עבור תווית הסכום (שתי שורות: מספר + ₪)
+  const maxDaysVal=Math.max(0,...daysData.filter(v=>v!==null&&v!==undefined));
+  const maxSalaryVal=Math.max(0,...salaryData.filter(v=>v!==null&&v!==undefined));
+  const yDaysMax=Math.max(24,Math.ceil(maxDaysVal*1.28));
+  const ySalaryMax=Math.ceil(maxSalaryVal*1.3/50)*50;
+
   charts.main=new Chart(document.getElementById("mainChart"),{
     data:{
       labels,
@@ -1291,7 +1478,7 @@ function renderDashboard(){
     options:{
       responsive:true,
       maintainAspectRatio:false,
-      layout:{padding:{top:8,left:18}},
+      layout:{padding:{top:38,left:18}},
       interaction:{mode:"index",intersect:false},
       plugins:{
         legend:{display:false},
@@ -1304,7 +1491,7 @@ function renderDashboard(){
         yDays:{
           position:"right",
           beginAtZero:true,
-          suggestedMax:24,
+          suggestedMax:yDaysMax,
           title:{display:true,text:"ימים",font:{size:11,weight:"normal"}},
           grid:{color:"#edf0f5"},
           ticks:{font:{size:10}}
@@ -1312,6 +1499,7 @@ function renderDashboard(){
         ySalary:{
           position:"left",
           beginAtZero:true,
+          suggestedMax:ySalaryMax,
           title:{display:true,text:"₪",font:{size:11,weight:"normal"}},
           grid:{drawOnChartArea:false},
           ticks:{font:{size:10},callback:(v)=>fmt(v)}
@@ -1361,7 +1549,7 @@ document.getElementById("dayFileInput").onchange=e=>{
 renderYears();
 renderPeople();
 
-loadYearFolder(selectedYear);
+selectYear(selectedYear);
 </script>
 </body>
 </html>
