@@ -1,0 +1,7 @@
+{
+  "paid_mbps": null,
+  "paid_upload_mbps": null,
+  "provider": null,
+  "weekly_recheck": true,
+  "alert_threshold_pct": 20
+}
