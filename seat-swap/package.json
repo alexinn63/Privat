@@ -1,0 +1,12 @@
+{
+  "name": "seat-swap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Find passengers on your flight who will swap seats so families and friends can sit together",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  },
+  "engines": { "node": ">=22.5" }
+}
